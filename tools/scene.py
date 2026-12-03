@@ -7,6 +7,8 @@ scene.json (all positions in world metres; see docs/FORMATS.md for the full refe
                  stands on the parent's real top under "at" (game/support.json from w2w.py supports); with
                  "level" i on the i-th shelf board (the declared "surfaces" are mapped by rank onto the boards the
                  model really has); without a support map: "surfaces"[i] or the bounding box top. yaw is relative
+                 "from_pivot": true: "z" is measured from the parent's pivot, not its top (parts inside a piece:
+                 the door and toilet of a cubicle, the contents of a fridge, a monitor on a counter's inner desk)
   arrays      [{"items": {"book_red": 2, "book_blue": 1} | "item", "from", "to", "count", "on", "level",
                "jitter": {"pos": 0.01, "yaw": 4}, "yaw", "space"}]          (rows of books, jars, logs, planks)
   scatter     [{"items": {...}, "rect": [x0, y0, x1, y1], "count", "min_dist", "on", "level", "yaw": "random",
@@ -278,8 +280,8 @@ def compile_level(world, focus=None):
             pr = resolve(parent, depth + 1)
             lx, ly = inst.get("at", [0, 0])[:2]
             dx, dy = rot2((lx, ly), pr["yaw"])
-            pos = [pr["pos"][0] + dx, pr["pos"][1] + dy,
-                   pr["pos"][2] + top_of(parent, inst.get("level"), (lx, ly), inst["name"]) + inst.get("z", 0.0)]
+            base = 0.0 if inst.get("from_pivot") else top_of(parent, inst.get("level"), (lx, ly), inst["name"])
+            pos = [pr["pos"][0] + dx, pr["pos"][1] + dy, pr["pos"][2] + base + inst.get("z", 0.0)]
             yaw = pr["yaw"] + inst.get("yaw", 0)
             space = inst.get("space", pr["space"])
         else:

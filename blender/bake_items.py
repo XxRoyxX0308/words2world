@@ -20,7 +20,8 @@ Status per item in the report: ok (trust it) | review (hero tier: always look) |
 
 Item fields used: size {"height" | "width" | "depth"} (metres; several = per-axis), tier hero|prop|small,
 preset clutter|hard_surface|organic|hero, bake {...overrides}, condition new|used|worn|ruined (or wear / dirt /
-rough_var / bare_metal), yaw_fix, flip_fix, pitch_fix, collision box|convex|none, emissive, aspect + frame (slabs), surfaces [heights of
+rough_var / bare_metal), flat_color [r, g, b] (sRGB 0-1: one colour instead of the TRELLIS texture), metallic / roughness
+(one value over the whole piece), flat_normal (no normal map from the high-poly: rippled flat panels), yaw_fix, flip_fix, pitch_fix, collision box|convex|none, emissive, aspect + frame (slabs), surfaces [heights of
 shelf levels, for stacking in scene.json].
 """
 import math
@@ -723,8 +724,11 @@ def build_card(spec, base, aspect):
     me = bpy.data.meshes.new(base)
     bm.to_mesh(me)
     bm.free()
-    try:   # normals pointing up: lit grass reads soft instead of showing every crossed plane
-        me.normals_split_custom_set_from_vertices([(0.0, 0.0, 1.0)] * len(me.vertices))
+    try:   # normals pointing up: lit grass reads soft instead of showing every crossed plane.
+        # The FBX export (bake_space_transform, -Z forward / Y up) moves the vertices but writes custom normals
+        # unrotated, and the importers (Blender, Unreal) then rotate them: (0, 0, 1) arrived as +Y (horizontal:
+        # one side of every card lit, the other black, round 5). (0, -1, 0) arrives as up.
+        me.normals_split_custom_set_from_vertices([(0.0, -1.0, 0.0)] * len(me.vertices))
     except Exception:
         pass
     obj = bpy.data.objects.new(base, me)
@@ -895,10 +899,18 @@ def process(world, it, retexture=False, overrides=None):
         masks = img_read(os.path.join(bake_dir, "masks.png"), size)
         height = img_read(os.path.join(bake_dir, "height.png"), size)[..., 0]
         bc = tx.delight(bc, p["delight"], size / 16)
+        if spec.get("flat_color"):          # one-colour pieces whose TRELLIS texture invented a picture
+            bc = np.broadcast_to(np.array(spec["flat_color"][:3], np.float32), bc.shape).copy()
+            bc *= 0.97 + 0.03 * ao[..., None]
         bc, rough, metal = tx.weather(bc, rough, metal, ao, masks[..., 0], masks[..., 1], masks[..., 2], height,
                                       cond["wear"], cond["dirt"], cond["rough_var"], spec.get("bare_metal", 0.0))
+        # fixed material values (e.g. matte laminate that TRELLIS textured as polished steel)
+        if spec.get("metallic") is not None:
+            metal = np.full_like(metal, float(spec["metallic"]))
+        if spec.get("roughness") is not None:
+            rough = np.full_like(rough, float(spec["roughness"]))
         npath = os.path.join(bake_dir, "normal.png")
-        if os.path.exists(npath):
+        if os.path.exists(npath) and not spec.get("flat_normal"):   # flat_normal: drop a rippled high-poly's normals
             normal = img_read(npath, size)[..., :3]
             tilt = normal[..., 2][coverage] < 0.75          # blue < 0.75: tilted more than ~40 deg off the surface
             stats["normal_bad"] = round(float(tilt.mean()), 3) if tilt.size else 0.0
