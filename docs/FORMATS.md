@@ -48,7 +48,7 @@ worlds/<world>/
 | `card` | `{"style": "cross" | "fan" | "flat", "planes": 3}` |
 | `alpha`、`roughness`、`opacity`、`normal_strength`、`place` | decal（見 tools/decals.py） |
 | `source`、`res`、`tile_m`、`layer2`、`layer2_amount`、`macro`、`grime`、`color` | surface（見 tools/surfaces.py） |
-| `trellis` | `{"pipeline_type": "1024_cascade", "faces", "texture", "high_faces", "seed"}`（見 gpu/trellis_batch.py） |
+| `trellis` | `{"pipeline_type", "steps", "faces", "texture", "high_faces", "seed", "vram"}`；預設 512 / 12 步，`1024_cascade` 只給外框小、細而薄的件（見 gpu/trellis_batch.py） |
 | `bake`、`preset`、`yaw_fix` | 烘焙覆寫（見 blender/bake_items.py） |
 | `pick`、`pick_why` | 由 `w2w.py pick` 寫入 |
 | `status: "rejected"`、`note` | 放棄並寫明原因與替代做法 |
@@ -138,3 +138,5 @@ worlds/<world>/
 
 - `on` 的父物件尚未烘焙時，用 item 的 `size` 推算高度；烘焙後自動改用真實包圍盒。
 - 尚未烘焙的 item 會以洋紅色 `TEMP_<item>` 方塊佔位；下一輪 `engine` 自動換成模型。
+- 貼花的方向：貼圖的上緣預設在牆上朝上、在地上朝 +Y，`roll` 從這裡轉。規則的地面錨點（`door_floor`、`floor_edge`）上緣朝離牆的方向：門口的腳印穿過門，牆邊的長條沿著牆；另外隨機翻轉 180°。
+- `decal_rules` 的 `floors`：各層完成面的高度。牆從樓板裡面開始時，地面錨點在牆底，會被地板蓋住；給了 `floors`，就放在牆底以上 1 m 內最低的那一層。

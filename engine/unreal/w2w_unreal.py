@@ -612,7 +612,10 @@ class Importer:
             m = self.meshes.get(inst["item"])
             if m is None:
                 continue
-            static(m, inst["pos"], yaw_rot(inst["yaw"]), inst["name"], inst["space"], inst.get("scale", 1.0))
+            act = static(m, inst["pos"], yaw_rot(inst["yaw"]), inst["name"], inst["space"], inst.get("scale", 1.0))
+            # decals are laid out for walls and floors: a prop inside a decal's box (a locker under a corner
+            # streak, a cabinet on a floor-edge band, a tyre in an oil stain) took it at a grazing angle as streaks
+            act.static_mesh_component.set_editor_property("receives_decals", False)
 
         self.foliage(eas, tag, cube)
         dynamic = lv.get("lighting", {}).get("gi", "dynamic") == "dynamic"
@@ -644,10 +647,17 @@ class Importer:
             mi = self.mi.get(d["decal"])
             if mi is None:
                 continue
-            n = d["normal"]
-            actor = eas.spawn_actor_from_class(unreal.DecalActor, loc(d["pos"]), rot_from_dir([-n[0], -n[1], -n[2]], d["up"]))
+            n, up = d["normal"], d["up"]
+            # Unreal samples a decal's texture with U along the decal's local +Z and V along its local +Y
+            # (measured: with local Z = up, the ALSI logo band read bottom to top with the letter tops toward
+            # local -Y). So local X goes into the surface, local Y down the texture (-up) and local Z, which
+            # follows, to the texture's right; the size is (depth, height, width). The old (X, Z) = (into, up)
+            # basis turned every decal 90 degrees and squeezed it into the other aspect: vertical drip streaks
+            # became horizontal smears and logos read sideways
+            rot = unreal.MathLibrary.make_rot_from_xy(vec([-n[0], -n[1], -n[2]]), vec([-up[0], -up[1], -up[2]]))
+            actor = eas.spawn_actor_from_class(unreal.DecalActor, loc(d["pos"]), rot)
             actor.set_decal_material(mi)
-            actor.decal.set_editor_property("decal_size", unreal.Vector(d["depth"] * 50, d["size"][0] * 50, d["size"][1] * 50))
+            actor.decal.set_editor_property("decal_size", unreal.Vector(d["depth"] * 50, d["size"][1] * 50, d["size"][0] * 50))
             tag(actor, d["name"], "Decals")
         cams = {}
         for c in lv["cameras"]:

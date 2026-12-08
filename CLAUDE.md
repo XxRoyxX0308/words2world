@@ -4,7 +4,7 @@
 
 1. 規劃與初步建築（Blender、Unreal）
 2. 概念圖與 2D（ComfyUI）
-3. 去背與 3D（RMBG、TRELLIS 1024：整張顯卡）
+3. 去背與 3D（RMBG、TRELLIS 512：整張顯卡）
 4. 營造場景（Blender、Unreal、ComfyUI `--lowvram`）
 
 不確定在哪個階段：`python w2w.py status <world>` 與 `python w2w.py handoff <world>`（`next_phase`）。

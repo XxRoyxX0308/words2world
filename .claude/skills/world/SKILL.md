@@ -96,6 +96,8 @@ python w2w.py pick <world> <id> <n> --why "四隻椅腳完整，木紋最自然"
 | 符合描述 | 種類、顏色、部件數量、狀態不符 |
 | 風格一致 | 和同空間的其他物件不像同一個世界 |
 | 適合 3D | 看不出厚度、極端透視、細件糊在一起、透明部件 |
+| 一整塊 | 一疊散開的紙、一堆小零件、許多分開的薄層：每一層都是一個面，TRELLIS 連 512 都 out of memory。畫成綁好的一疊、裝箱、一整塊 |
+| 實心板 | 打孔門、百葉、網格側板（機櫃、電腦主機、變壓器箱）：TRELLIS 匯出減面時把這些板撕成碎片。畫成實心板，用淺壓紋、指示燈、標籤表現細節 |
 | 變體 | 和父物件不像同一件東西 |
 | 貼花 | 背景不是純白、痕跡太密太均勻、碰到畫框邊 |
 
@@ -104,13 +106,42 @@ python w2w.py pick <world> <id> <n> --why "四隻椅腳完整，木紋最自然"
 ## 3. 去背與 3D（整張顯卡）
 
 1. `python w2w.py matte <world>`，Read 每個 `2d/review.png`：物件完整、沒有白邊殘影、細件沒被吃掉、白色物件沒被挖空。不合格就 `pick` 另一張，重跑 `matte <world> <id>`。
-2. Bash `run_in_background` 執行 `python w2w.py trellis <world>`。模型只載入一次，分三輪：全部 1024/18 步 → 失敗的 1024/12 步 → 仍失敗的 512；失敗記在 `3d/trellis_fail.json` 的 `level`。CUDA 錯誤（如 device not ready）會弄壞記憶體配置器，此時行程重開並從記錄的 level 繼續。`trellis.pipeline_type`、`trellis.steps` 可逐件固定，但不要為了單一次失敗去固定。
+2. Bash `run_in_background` 執行 `python w2w.py trellis <world>`。模型只載入一次。
+   - 全部用 512、12 步（TRELLIS.2 自己的預設步數），失敗的用同樣設定再試一次。
+   - 目標是不 out of memory、省時間，不是最精細的模型。
+   - 失敗記在 `3d/trellis_fail.json`。out of memory 不重試，因為同樣設定要同樣的記憶體。
+   - 其他 CUDA 錯誤（如 device not ready）會弄壞記憶體配置器：行程重開，從記錄的 level 繼續。
+
+   2026-12-08 alsi_surface_v2 的教訓：
+
+   - **1024 不划算。** 先跑 1024_cascade 的 115 件花了約 10 小時，其中 3.8 小時是失敗的嘗試、1 小時是重新載入模型。
+     - 在 1024 的解碼或匯出 remesh 超出 12 GB 的：
+       - 箱形物件（櫃、冰箱、流理台、箱子、面板、手套箱）：20 次中 14 次；
+       - 圓筒（電纜捲盤）；
+       - 環形（掃描環）；
+       - 密格（試管架）；
+       - 車輛。
+     - 失敗前已經各跑了 5–38 分鐘。
+     - 成功的 1024 件中位數 184 秒，512 是 70 秒。
+   - **顯存上限。** `gpu/trellis_batch.py` 把 PyTorch 限制在顯卡的 0.8（`W2W_TRELLIS_VRAM`）。
+     - 沒有上限時，Windows 驅動程式會把 CUDA 溢到共享系統記憶體（實測 10.9 GB 顯存 + 12.6 GB 共享）。一件拖 15–38 分鐘，再以 `device not ready` 崩潰並重新載入。
+     - 有上限時，超出的件只會乾淨地 out of memory。
+   - **逐件設定。** `trellis.pipeline_type: "1024_cascade"` 只給外框小、細而薄、需要細節的件（椅子、燈臂、支架）。out of memory 就拿掉。
+     - `trellis.vram`（例 0.87）可為單件放寬上限。
+     - 不要為了單一次失敗去改 `trellis.steps`。
+   - **512 仍 out of memory 是圖的問題。** 例如一疊散紙，每張都是一個面。照第 2 階段「一整塊」重畫，再 `matte`、`trellis <world> <id>`。換種子或步數沒用。
 3. **立刻**建立 30 分鐘的進度回報（CronCreate `*/30 * * * *`）：執行 `python w2w.py progress <world>`，用一行告訴使用者完成數、目前物件、預估剩餘時間。
 4. 等待時做不需要 GPU 的事：`python w2w.py decals <world>`、整理 `plan/spaces`、寫下一階段的 scene.json 草稿。
 5. 結束（收到通知，或 progress 顯示 `finished` / `NOT RUNNING`）→ **刪除排程**（CronDelete）。
-6. Read 每個 `3d/preview.png`（上排著色、下排法線）：形狀對不對、有沒有破洞或多餘的塊。壞的換 `trellis.seed` 或換圖後 `trellis <world> <id>`；每件最多重做 2 次，之後在 `note` 註明。
+6. Read 每個 `3d/preview.png`：上排著色、下排法線。看形狀對不對、有沒有破洞或多餘的塊。
+   - 壞的換 `trellis.seed` 或換圖，再 `trellis <world> <id>`。每件最多重做 2 次，之後在 `note` 註明。
+   - `3d/preview.png` 畫的是 TRELLIS 的原始網格，不是匯出的 `model.glb`。匯出減面撕碎的板子要到第 4 階段烘焙的 `game/preview.png` 才看得到。原始網格完整、烘焙預覽卻是碎片的，就照第 2 階段「實心板」重畫；保留面數或關掉烘焙清理都救不回來（2026-12-08 試過）。
+   - batch 會跳過 model.glb 比 rgba.png 新的件。重做已有的模型前，先把 `3d/model.glb`、`preview.png`、`trellis.json` 改名；有 `trellis_fail.json` 也移走。
 
-時間參考（RTX 3060）：TRELLIS 載入約 5 分鐘，1024 每件 2–6 分鐘；FLUX 冷啟動 2–4 分鐘、之後 10–20 秒一張。
+時間參考（RTX 3060，有 0.8 顯存上限）：
+- TRELLIS 載入 3–7 分鐘。
+- 512 每件約 1 分鐘（18 步實測中位數 70 秒，12 步更短）。
+- FLUX 冷啟動 2–4 分鐘，之後 10–20 秒一張。
 
 ## 4. 營造場景（Blender、Unreal、ComfyUI --lowvram）
 
@@ -122,7 +153,7 @@ python w2w.py decals <world>
 python w2w.py surfaces <world>      # 有新的 surface 才需要；下載前照第 1 階段告知使用者
 ```
 
-   烘焙前先給每個新 prop 設 `bake.faces`（LOD0 三角面上限）：小物約 2,500、家具與設備約 6,000、細桿和網格多的約 12,000，主角物件和車輛再高一些。沒有設就是 0，會保留 TRELLIS 的原始面數。LOD1、LOD2 會自動依距離產生。設太低會破洞或撕裂貼圖，烘焙後看 preview；有破洞的就調高，並在 `note` 寫明。減面後的模型會重新展 UV，顏色從原模型轉烤過來（`bake_report` 的 `uv: transfer`）。沿用 TRELLIS 的 UV 直接減面時，三角形會跨過 UV 島之間的空隙，貼圖上就出現黑色碎片。所以減面之後的 preview 要看有沒有黑色碎片，也要看顏色有沒有比 2D 圖暗。TRELLIS 常把平板做成中空的盒子，內壁離外皮只有幾 mm，AO 幾乎全黑，在引擎裡會從外皮透出成一片片暗影。烘焙會刪掉這種內壁（`hollow`）；`AO black` 偏高的物件，要看是不是內壁沒刪乾淨。刪內壁會改變網格的拓撲，所以要放在清理的最後；先刪會讓「內部面」那一步把外皮也當成內部刪掉，模型變成碎片。烘焙完要看整批 preview 有沒有碎掉的。百葉、格柵這類很密的細件，減面會撕開，就保留原始面數（`bake.faces: 0`）。
+   烘焙前先給每個新 prop 設 `bake.faces`（LOD0 三角面上限）：小物約 2,500、家具與設備約 6,000、細桿和網格多的約 12,000，主角物件再高一些。車輛設 `bake.faces: 0` 加 item 頂層的 `flat_normal: true`：減面後重展的 UV 會把雜訊多的車身切成上千個小島，轉烤出來整台斑駁；高模法線又會打到車內的面（2026-12-08 有 41% 錯誤）。保留 TRELLIS 原本的 UV 就乾淨。沒有設就是 0，會保留 TRELLIS 的原始面數。LOD1、LOD2 會自動依距離產生。設太低會破洞或撕裂貼圖，烘焙後看 preview；有破洞的就調高，並在 `note` 寫明。減面後的模型會重新展 UV，顏色從原模型轉烤過來（`bake_report` 的 `uv: transfer`）。沿用 TRELLIS 的 UV 直接減面時，三角形會跨過 UV 島之間的空隙，貼圖上就出現黑色碎片。所以減面之後的 preview 要看有沒有黑色碎片，也要看顏色有沒有比 2D 圖暗。TRELLIS 常把平板做成中空的盒子，內壁離外皮只有幾 mm，AO 幾乎全黑，在引擎裡會從外皮透出成一片片暗影。烘焙會刪掉這種內壁（`hollow`）；`AO black` 偏高的物件，要看是不是內壁沒刪乾淨。刪內壁會改變網格的拓撲，所以要放在清理的最後；先刪會讓「內部面」那一步把外皮也當成內部刪掉，模型變成碎片。烘焙完要看整批 preview 有沒有碎掉的。百葉、格柵這類很密的細件，減面會撕開，就保留原始面數（`bake.faces: 0`）。
 
    跑 `engine` 前看 `scene` 的輸出：出現 `not processed yet`，就是那些貼花或物件的 item.json 比成品新，先重跑 `decals` 或 `bake`。貼花數掉到 0，一定是這個原因。
    讀 `build/out/bake_report.md`：`review` / `check` / `fail` 的 Read `game/preview.png` 處理（AO 全黑 → `bake.remesh`；法線錯 → `bake.cage` / `ray`；LOD 變形 → `decimate: planar`；密度低 → `bake.uv: smart`），每件最多重做 2 次。

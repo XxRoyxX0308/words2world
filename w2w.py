@@ -473,8 +473,11 @@ def progress(world):
         if it and mtime(it.f("3d", "model.glb")) >= mtime(it.f("2d", "rgba.png")) > 0:
             done.append(iid)
             secs.append(load(it.f("3d", "trellis.json"), {}).get("seconds", 0))
-        elif it and os.path.exists(it.f("3d", "trellis_fail.json")):
-            failed.append(f"{iid} ({load(it.f('3d', 'trellis_fail.json'), {}).get('level', 1)}/3)")
+        elif it and load(it.f("3d", "trellis_fail.json"), {}).get("level", 0) > 0:     # level 0: reset, queued again
+            fail = load(it.f("3d", "trellis_fail.json"), {})
+            why = ("out of memory: redraw the 2D as one solid block" if "out of memory" in fail.get("error", "")
+                   else f"{fail.get('level', 1)} attempt(s)")
+            failed.append(f"{iid} ({why})")
     lines = open(world.p("logs", "trellis.log"), encoding="utf-8", errors="replace").read().splitlines() \
         if os.path.exists(world.p("logs", "trellis.log")) else []
     tail = [l for l in lines if l.startswith("[")]
@@ -492,7 +495,7 @@ def progress(world):
     if alive and current and current not in done:
         print(f"  now: {current}")
     if failed:
-        print(f"  failed (rungs of 1024/18, 1024/12, 512 failed): {', '.join(failed)}")
+        print(f"  failed: {', '.join(failed)}")
     if not alive and left:
         print(f"  not finished: {', '.join(i for i in ids if i not in done)}")
 

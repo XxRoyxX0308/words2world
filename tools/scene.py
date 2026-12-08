@@ -15,8 +15,13 @@ scene.json (all positions in world metres; see docs/FORMATS.md for the full refe
                "space", "seed"}]                                            (clutter on a floor or a table top)
   decals      [{"decal", "pos": [x, y, z], "normal": [nx, ny, nz], "roll", "scale"}]
   decal_rules [{"decals": [...], "anchors": ["wall_base", ...], "sides": "out" | "in" | "both", "every": 1.5,
-               "chance": 0.7, "scale": [0.8, 1.3], "roll": 8, "buildings": [...], "groups": [...], "seed": 1}]
+               "chance": 0.7, "scale": [0.8, 1.3], "roll": 8, "buildings": [...], "groups": [...], "floors": [...],
+               "seed": 1}]
               groups: only the parts of these architecture groups (e.g. the facades, not interior partitions)
+              floors: the finished floor levels; door_floor / floor_edge decals sit on the lowest level within
+                      1 m above the wall's bottom (walls that start inside the slab would otherwise put them
+                      under the floor, where nothing shows). Without it they sit at the wall's bottom
+              roll: degrees of random turn; floor anchors also flip 180 at random (prints going in or out)
               anchors: wall_base, wall_top, wall_corner, under_window, door_frame, door_floor, floor_edge,
                        chimney_base, foundation
   lights      [{"type": "point" | "spot" | "rect", "pos": [x, y, z], "lumens", "kelvin", "radius", "shadows",
@@ -57,9 +62,15 @@ def to_world(b, p):
     return [ox + x, oy + y, oz + (p[2] if len(p) > 2 else 0.0)]
 
 
-def anchors(arch, kinds, spacing, sides, only_buildings=None, groups=None):
-    """World-space decal anchors on the buildings: (kind, pos, normal, up, depth)."""
+def anchors(arch, kinds, spacing, sides, only_buildings=None, groups=None, floors=None):
+    """World-space decal anchors on the buildings: (kind, pos, normal, up, depth). up is where the texture's
+    top points: up the wall for wall anchors, away from the wall for the floor ones (a door's prints walk
+    through it, an edge band's long side runs along the wall)."""
     out = []
+
+    def floor_at(z0):
+        ok = [f for f in (floors or ()) if z0 - 1e-3 <= f <= z0 + 1.0]
+        return min(ok) if ok else z0
     for b in arch.get("buildings", []):
         if only_buildings and b["id"] not in only_buildings:
             continue
@@ -99,7 +110,11 @@ def anchors(arch, kinds, spacing, sides, only_buildings=None, groups=None):
                                 if not blocked(at, z0 + H - 0.4):
                                     put("wall_top", at, z0 + H - 0.45)
                         if "wall_corner" in kinds:
-                            for at in (0.3, L - 0.3):
+                            # clear of the inner corner (about t / 2 in from the centreline end): a ~1 m decal centred
+                            # 0.3 m from the end crossed the corner, and on the side wall its projection stretched
+                            # the texture into horizontal smears that looked like floating shelves
+                            inset = t / 2 + 0.65
+                            for at in ((inset, L - inset) if L > 2 * inset + 0.3 else (L / 2,)):
                                 put("wall_corner", at, z0 + H * 0.45)
                         for o in ops:
                             if "under_window" in kinds and o.get("kind", "window") == "window":
@@ -109,13 +124,13 @@ def anchors(arch, kinds, spacing, sides, only_buildings=None, groups=None):
                                     put("door_frame", o["at"] + s_ * (o["width"] / 2 + 0.25), z0 + 1.1)
                             if "door_floor" in kinds and o.get("kind") == "door":
                                 p = a + d * o["at"] + n * 0.7
-                                out.append(("door_floor", to_world(b, [p[0], p[1], z0 + 0.05]), [0, 0, 1],
-                                            rot_n(d.tolist()), 0.4))
+                                out.append(("door_floor", to_world(b, [p[0], p[1], floor_at(z0) + 0.05]), [0, 0, 1],
+                                            rot_n(n.tolist()), 0.4))
                         if "floor_edge" in kinds and side == -1:
                             for at in np.arange(spacing / 2, L, spacing):
-                                p = a + d * at + n * (t / 2 + 0.35)
-                                out.append(("floor_edge", to_world(b, [p[0], p[1], z0 + 0.05]), [0, 0, 1],
-                                            rot_n(d.tolist()), 0.4))
+                                p = a + d * at + n * (t / 2 + 0.25)
+                                out.append(("floor_edge", to_world(b, [p[0], p[1], floor_at(z0) + 0.05]), [0, 0, 1],
+                                            rot_n(n.tolist()), 0.4))
             elif part["type"] == "chimney" and "chimney_base" in kinds:
                 (cx, cy), (w, dd) = part["pos"], part["size"]
                 for n, off in (((1, 0), (w / 2, 0)), ((-1, 0), (-w / 2, 0)), ((0, 1), (0, dd / 2)), ((0, -1), (0, -dd / 2))):
@@ -352,14 +367,16 @@ def compile_level(world, focus=None):
     for k, rule in enumerate(sc.get("decal_rules", [])):
         rng = np.random.default_rng(rule.get("seed", 500 + k))
         found = anchors(arch, set(rule["anchors"]), rule.get("every", 1.5), rule.get("sides", "out"),
-                        rule.get("buildings"), rule.get("groups"))
+                        rule.get("buildings"), rule.get("groups"), rule.get("floors"))
         lo, hi = rule.get("scale", [0.8, 1.3])
         n_before = len(decals)
         for j, (kind, pos, normal, up, depth) in enumerate(found):
             if rng.uniform() > rule.get("chance", 0.7):
                 continue
             did = rule["decals"][rng.integers(len(rule["decals"]))]
-            roll = rng.uniform(-1, 1) * (180 if abs(normal[2]) > 0.9 else rule.get("roll", 8))
+            roll = rng.uniform(-1, 1) * rule.get("roll", 8)
+            if abs(normal[2]) > 0.9:
+                roll += 180.0 * rng.integers(2)
             decal_entry(did, pos, normal, up, depth, rng.uniform(lo, hi), roll, f"rule{k}_{kind}_{j:03d}")
         print(f"decal rule {k} {rule['anchors']}: {len(decals) - n_before} decals on {len(found)} anchors")
 

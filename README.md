@@ -16,10 +16,10 @@
 |---|---|---|
 | 1 規劃與初步建築 | 切小空間 → 參數化建築 → 地形 → 材質 → 第一次匯入與截圖 | Blender、Unreal |
 | 2 概念圖與 2D | 以空殼截圖為參考畫概念圖 → 拆物件（含變體）→ 2D 迭代 | ComfyUI |
-| 3 去背與 3D | 去背 → TRELLIS 1024（失敗退到 1024/12 步、再退到 512） | RMBG、TRELLIS（整張顯卡） |
+| 3 去背與 3D | 去背 → TRELLIS 512 / 12 步（失敗同設定再試一次；out of memory 就重畫 2D） | RMBG、TRELLIS（整張顯卡） |
 | 4 營造場景 | 烘焙資產 → 擺放、貼花、燈光 → 截圖審查 → 缺的東西留佔位物，回到 2 | Blender、Unreal、ComfyUI（`--lowvram`） |
 
-**顯卡**：TRELLIS.2 用 1024 模型時需要整張 12 GB 顯卡。各指令會自己切換：TRELLIS / 去背前停掉 ComfyUI、等 w2w 開的無介面 Blender / Unreal 結束；Blender / Unreal 前確認 TRELLIS 已結束；ComfyUI 在 Blender / Unreal 執行時自動用 `--lowvram`。使用者自己開的 Blender / Unreal 視窗不會被關掉，指令會請你先存檔關閉。
+**顯卡**：TRELLIS.2 需要整張 12 GB 顯卡，而且只讓 PyTorch 用其中 0.8（`W2W_TRELLIS_VRAM`）：沒有上限時 Windows 驅動程式會把 CUDA 溢到共享系統記憶體，慢到十幾分鐘一件再崩潰。各指令會自己切換：TRELLIS / 去背前停掉 ComfyUI、等 w2w 開的無介面 Blender / Unreal 結束；Blender / Unreal 前確認 TRELLIS 已結束；ComfyUI 在 Blender / Unreal 執行時自動用 `--lowvram`。使用者自己開的 Blender / Unreal 視窗不會被關掉，指令會請你先存檔關閉。
 
 **上下文**：每個階段開始前 agent 會跑 `python w2w.py context`（讀 Claude Code 的對話紀錄算出已用的 token）。超過上限（預設 70%）就不開始下一個階段，改在對話裡寫一段交接 prompt：貼到新對話，或在原對話 `/compact` 後說「繼續」。
 

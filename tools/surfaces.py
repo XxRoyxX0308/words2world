@@ -3,6 +3,11 @@
 item.json fields:
   source          polyhaven:<asset> | ambientcg:<asset>   (CC0 scans; find them with `w2w.py surfaces-search`)
                   flat                                    (paint, plaster, enamel: colour + roughness + noise)
+  pattern         flat only, a second colour painted in a tileable pattern (one pattern per tile_m repeat):
+                  {"kind": "stripes", "count": 4, "fill": 0.5, "color": [r, g, b], "roughness": 0.5}
+                     diagonal 45-degree stripes, count pairs per repeat (hazard paint: black on yellow)
+                  {"kind": "grid", "line": 0.015, "color": [r, g, b], "groove": 1.0}
+                     seams along the repeat's border (ceiling tiles, floor plates); groove sinks them
   res             1k | 2k (default) | 4k                  (scans; tell the user the size before 4k downloads)
   tile_m          metres per texture repeat (default 2)
   tint            [r, g, b] multiplier;  roughness_scale; normal_strength
@@ -132,14 +137,41 @@ def build_scanned(it, out):
     return tx.write_maps(out, it.id, bc, normal, ao, rough, metal), bc.shape[1]
 
 
+def pattern_mask(pat, size):
+    """0..1 mask of a tileable pattern over one texture repeat (see 'pattern' in the module docstring)."""
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
+    kind = pat.get("kind", "stripes")
+    if kind == "stripes":
+        period = size / max(1, int(pat.get("count", 4)))       # whole stripes per repeat: the pattern tiles
+        m = ((xx + yy) % period) < period * float(pat.get("fill", 0.5))
+    elif kind == "grid":
+        w = max(1.0, float(pat.get("line", 0.015)) * size) / 2
+        m = (xx < w) | (xx >= size - w) | (yy < w) | (yy >= size - w)
+    else:
+        raise ValueError(f"unknown surface pattern {kind}")
+    return tx.blur(m.astype(np.float32), 0.8)
+
+
 def build_flat(it, out, size=1024):
     var = float(it.get("noise", 0.08))
     seed = zlib.crc32(it.id.encode())
     n1, n2 = tx.tileable_noise(size, size / 3, seed=seed), tx.tileable_noise(size, size / 40, seed=seed + 1)
     color = np.array(it.get("color", [0.7, 0.7, 0.7]), np.float32)
-    bc = color[None, None, :] * (1 + (n1[..., None] - 0.5) * var * 2 + (n2[..., None] - 0.5) * var * 0.6)
+    shade = 1 + (n1[..., None] - 0.5) * var * 2 + (n2[..., None] - 0.5) * var * 0.6
+    bc = color[None, None, :] * shade
     rough = np.clip(it.get("roughness", 0.5) + (n2 - 0.5) * var * 2 + (n1 - 0.5) * var * 3, 0.03, 1)
-    normal = tx.normal_from_height(n2, strength=float(it.get("normal_strength", 0.6)))
+    height = n2
+    pat = it.get("pattern")
+    if pat:
+        m = pattern_mask(pat, size)
+        c2 = np.array(pat.get("color", [0.08, 0.08, 0.08]), np.float32)
+        bc = bc * (1 - m[..., None]) + c2[None, None, :] * shade * m[..., None]
+        if "roughness" in pat:
+            r2 = np.clip(float(pat["roughness"]) + (n2 - 0.5) * var * 2, 0.03, 1)
+            rough = rough * (1 - m) + r2 * m
+        if pat.get("groove"):
+            height = n2 * 0.15 - m * float(pat["groove"])
+    normal = tx.normal_from_height(height, strength=float(it.get("normal_strength", 0.6)))
     return tx.write_maps(out, it.id, bc, normal, 1.0, rough, float(it.get("metallic", 0.0))), size
 
 
